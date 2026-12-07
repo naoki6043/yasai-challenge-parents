@@ -183,3 +183,45 @@ function researchReportPage(){
  if(!researchReport){app.innerHTML=back+head('みんなの利用状況')+'<section class="card"><p role="status">'+(researchReportLoading?'集計しています…':escapeHtml(researchError||'集計結果を読み込んでください。'))+'</p><button class="primary" onclick="openResearchReport()" '+(researchReportLoading?'disabled':'')+'>再読み込み</button></section>';return;}
  const r=researchReport;app.innerHTML=back+head(r.title)+'<section class="card"><p>'+escapeHtml(r.message)+'</p><p>集計期間：'+escapeHtml(r.start)+' ～ '+escapeHtml(r.end)+'</p><p>記録のあったご家庭：<b>'+r.recording_households+'組</b></p><p>レシピの利用記録：<b>'+r.records+'件</b>（延べ）</p><p>利用された料理：<b>'+r.recipes+'種類</b></p><p>記録からの推定野菜摂取量の合計：<b>'+r.estimated_grams.toLocaleString('ja-JP')+'g</b></p><p>摂取量を計算できた記録：'+r.estimated_records+'件／計算対象外：'+r.excluded_records+'件</p><h2>月ごとの記録</h2>'+r.months.map(m=>'<p>'+escapeHtml(m.month)+'：'+m.records+'件・推定'+m.estimated_grams.toLocaleString('ja-JP')+'g</p>').join('')+'<h2>集計方法</h2><p>'+escapeHtml(r.method)+'</p><p>現在の野菜重量で補完した過去の記録：'+r.current_recipe_fallback_records+'件</p><h2>数値の見方</h2><p>'+escapeHtml(r.limitation)+'</p><p class="note">集計更新：'+escapeHtml(r.updated_at.slice(0,10))+'</p></section>';
 }
+
+// Separate durable queue: browsing failures must never block cooking-record delivery.
+(()=>{
+ const KEY='activityQueue',allowed=new Set(['app_open','page_view','recipe_open','lesson_open','quiz_start','quiz_answer','quiz_complete','record_created','record_updated','record_deleted']);
+ let queue=get(KEY,[]),busy=false,opened=false,lastError='';
+ if(!Array.isArray(queue))queue=[];
+ const ready=()=>window.studyCanSync?.()&&researchCredentials?.participant_id===getParticipantId();
+ const fields=['recipe_id','season_id','veg','recipe','lesson_id','lesson_title','question_id','selected_answer','correct_answer','correct','score','total','milestone'];
+ log=function(type,data={}){
+  if(!ready()||!allowed.has(type))return;
+  const item={event_id:createEventId(),participant_id:getParticipantId(),event_type:type,client_timestamp:Date.now()};
+  for(const key of fields)if(data[key]!==undefined)item[key]=typeof data[key]==='string'?data[key].slice(0,200):data[key];
+  try{const next=[...queue,item];save(KEY,next);queue=next;lastError='';}catch(e){lastError='利用履歴を端末に保存できませんでした。';return;}
+  flush();
+ };
+ async function flush(){
+  if(busy||!ready()||!window.ACTION_LOG_API_URL)return;
+  if(!opened){opened=true;log('app_open');}
+  if(busy||!queue.length)return;
+  busy=true;
+  try{
+   while(ready()){
+    const pid=getParticipantId(),batch=queue.filter(e=>e.participant_id===pid).slice(0,10);if(!batch.length)break;
+    const response=await fetch(window.ACTION_LOG_API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({type:'activity_batch',app_version:window.APP_VERSION,...researchCredentials,events:batch}),signal:AbortSignal.timeout(30000)});
+    const result=await response.json();
+    if(!response.ok||result.ok!==true||!Array.isArray(result.accepted_event_ids)||!batch.every(e=>result.accepted_event_ids.includes(e.event_id)))throw Error('利用履歴を送信できませんでした。通信後に再送します。');
+    const accepted=new Set(result.accepted_event_ids),next=queue.filter(e=>!accepted.has(e.event_id));save(KEY,next);queue=next;lastError='';
+   }
+  }catch(e){lastError='利用履歴を送信待ちです。通信後に再送します。';}finally{busy=false;}
+ }
+ const oldGo=go;go=function(next){oldGo(next);log('page_view',{milestone:next});};
+ const oldPersist=persistRecordChange;persistRecordChange=function(next,type,record){const result=oldPersist(next,type,record);log(type,{recipe_id:record.recipe_id,recipe:record.recipe,veg:record.veg});return result;};
+ const oldLesson=openResearchLesson;openResearchLesson=function(id){oldLesson(id);if(researchStatus?.gates.learn)log('lesson_open',{lesson_id:id});};
+ const oldQuiz=startResearchQuiz;startResearchQuiz=function(id){oldQuiz(id);if(researchStatus?.gates.learn)log('quiz_start',{lesson_id:id});};
+ const oldCheck=checkResearchQuiz;checkResearchQuiz=function(){const was=researchQuizChecked;oldCheck();if(!was&&researchQuizChecked){const q=researchQuizItems()[researchQuizIndex];log('quiz_answer',{lesson_id:researchQuizLesson,question_id:q.question_id,selected_answer:researchQuizChoice,correct_answer:String(q['正解']),correct:Number(researchQuizChoice)===Number(q['正解'])});}};
+ const oldNext=nextResearchQuiz;nextResearchQuiz=function(){const was=researchQuizChecked;oldNext();if(was&&researchQuizIndex===researchQuizItems().length)log('quiz_complete',{lesson_id:researchQuizLesson,score:researchQuizAnswers.filter(Boolean).length,total:researchQuizAnswers.length});};
+ const oldSpring=openSpringRecipe;openSpringRecipe=function(id){oldSpring(id);if(page==='springRecipe'&&recipeSel?.recipe_id===id)log('recipe_open',{recipe_id:id,season_id:'SS',recipe:recipeSel.name,veg:recipeSel.veg});};
+ const oldRefresh=refreshResearch;refreshResearch=async function(...args){try{return await oldRefresh(...args);}finally{flush();}};
+ const oldSettings=settings;settings=function(){oldSettings();const pending=queue.filter(e=>e.participant_id===getParticipantId()).length;app.insertAdjacentHTML('beforeend','<section class="card"><h2>利用履歴の送信</h2><p role="status">'+(pending?'利用履歴の送信待ち：'+pending+'件':'利用履歴の送信待ちはありません。')+'</p>'+(lastError?'<p>'+escapeHtml(lastError)+'</p>':'')+(pending?'<button class="secondary" onclick="retryActivityLogs()">利用履歴を再送する</button>':'')+'</section>');};
+ window.retryActivityLogs=async()=>{await flush();if(page==='settings')render();};
+ window.addEventListener('online',flush);window.addEventListener('focus',flush);setTimeout(flush,2000);setInterval(flush,30000);
+})();
