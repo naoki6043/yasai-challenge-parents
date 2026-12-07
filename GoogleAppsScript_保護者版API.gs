@@ -160,6 +160,7 @@ function doPost(e) {
     const event=JSON.parse(text);
     if(typeof studyHandle_==='function'&&String(event.type).startsWith('study_')){if(['study_enroll','study_recovery_request','study_recovery_complete','study_email_update'].includes(event.type)){lock=LockService.getScriptLock();lock.waitLock(30000);}try{return parentsJson_(studyHandle_(event));}catch(error){const message=String(error.message||'');return parentsJson_({ok:false,error:/^(研究|この|登録|本人|アプリ|リンク|メール|未対応|参加者|復帰|アンケート)/.test(message)?message:'処理を完了できませんでした。管理者にお問い合わせください。'});}}
     if(typeof studySettings_==='function'){const config=studySettings_();if(!studyOn_(config.enabled)||!studyOn_(config.consent_approved))throw Error('study_closed');const participant=studyParticipant_(event);if(!participant.values[5])throw Error('study_gate');}
+    if(event.type==='activity_batch'){parentsActivityEvents_(event);lock=LockService.getScriptLock();lock.waitLock(30000);return parentsJson_(parentsSaveActivity_(event));}
     const profile=['profile_registered','profile_removed'].includes(event.type);
     if(profile)parentsValidateProfile_(event);else parentsValidateRecord_(event);
     lock=LockService.getScriptLock();lock.waitLock(30000);
@@ -171,4 +172,29 @@ function doPost(e) {
 function testParentsPublicData() {
   const data=parentsPublicData_();
   console.log('保護者版公開データ: レシピ '+data.recipes.length+'件、栄養文 '+new Set(data.recipes.map(r=>r.vegetable_id)).size+'野菜');
+}
+
+const PARENTS_ACTIVITY_HEADERS=['participant_id','study_id','event_id','server_timestamp','client_timestamp','date','grade','band','event_type','recipe_id','veg','recipe','lesson_id','lesson_title','question_id','selected_answer','correct_answer','correct','score','total','milestone','content_version','app_version','previous_grade','new_grade','season_id','portion_fraction','portion_label','vegetable_weight_g','estimated_vegetable_intake_g'];
+function parentsActivityEvents_(event){
+ if(event.app_version!=='parents-v1'||!Array.isArray(event.events)||!event.events.length||event.events.length>10)throw Error('invalid_activity_batch');
+ const allowed=['app_open','page_view','recipe_open','lesson_open','quiz_start','quiz_answer','quiz_complete','record_created','record_updated','record_deleted'];
+ const ids=new Set();return event.events.map(e=>{
+  if(e.participant_id!==event.participant_id||!/^E-[A-Za-z0-9-]{8,100}$/.test(e.event_id||'')||ids.has(e.event_id)||!allowed.includes(e.event_type)||!Number.isSafeInteger(e.client_timestamp)||e.client_timestamp<1||e.client_timestamp>Date.now()+86400000)throw Error('invalid_activity');ids.add(e.event_id);
+  const clean={participant_id:event.participant_id,event_id:e.event_id,event_type:e.event_type,client_timestamp:e.client_timestamp};
+  for(const k of ['recipe_id','season_id','veg','recipe','lesson_id','lesson_title','question_id','selected_answer','correct_answer','correct','score','total','milestone'])if(e[k]!==undefined){if(!['string','number','boolean'].includes(typeof e[k])||String(e[k]).length>200)throw Error('invalid_activity_field');clean[k]=e[k];}
+  return clean;
+ });
+}
+function parentsAppendActivity_(ss,name,events){
+ let sh=ss.getSheetByName(name);if(!sh){sh=ss.insertSheet(name);sh.getRange(1,1,1,PARENTS_ACTIVITY_HEADERS.length).setValues([PARENTS_ACTIVITY_HEADERS]);sh.setFrozenRows(1);}
+ if(sh.getRange(1,1,1,30).getDisplayValues()[0].join('\t')!==PARENTS_ACTIVITY_HEADERS.join('\t'))throw Error('activity_schema_mismatch');
+ const seen=new Set(sh.getLastRow()>1?sh.getRange(2,3,sh.getLastRow()-1,1).getDisplayValues().flat():[]),now=new Date().toISOString(),rows=[];
+ for(const e of events){if(seen.has(e.event_id))continue;seen.add(e.event_id);const values={...e,study_id:'breakfast-2026',server_timestamp:now,client_timestamp:new Date(e.client_timestamp).toISOString(),date:Utilities.formatDate(new Date(e.client_timestamp),'Asia/Tokyo','yyyy-MM-dd'),content_version:'activity-v1',app_version:'parents-v1'};rows.push(PARENTS_ACTIVITY_HEADERS.map(k=>values[k]===undefined?'':parentsSafeCell_(String(values[k]))));}
+ if(rows.length){const range=sh.getRange(sh.getLastRow()+1,1,rows.length,30);range.setNumberFormat('@');range.setValues(rows);SpreadsheetApp.flush();}
+ return {ok:true,accepted_event_ids:events.map(e=>e.event_id),appended:rows.length};
+}
+function parentsSaveActivity_(event){return parentsAppendActivity_(parentsSpreadsheet_(),event.participant_id.startsWith('P-TEST-')?'行動ログ_接続テスト':'行動ログ',parentsActivityEvents_(event));}
+function testParentsActivityLogging(){
+ const event={app_version:'parents-v1',participant_id:'P-TEST-ACTIVITY-CHECK',events:[{participant_id:'P-TEST-ACTIVITY-CHECK',event_id:'E-'+Utilities.getUuid(),event_type:'recipe_open',recipe_id:'R01',client_timestamp:Date.now()}]},ss=parentsSpreadsheet_(),events=parentsActivityEvents_(event),first=parentsAppendActivity_(ss,'行動ログ_接続テスト',events),second=parentsAppendActivity_(ss,'行動ログ_接続テスト',events);
+ if(first.appended!==1||second.appended!==0)throw Error('activity_test_failed');console.log('PASS：接続テスト専用シートへの保存1件・再送時の重複0件。参加者データは変更していません。');
 }
