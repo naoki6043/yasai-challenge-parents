@@ -51,10 +51,30 @@ async function refreshResearch(showBusy=true){
  try{researchStatus=await researchRequest('study_status');if(researchStatus.gates.learn){const content=await researchRequest('study_content');researchLessons=Array.isArray(content.lessons)?content.lessons:[];researchApplyExtension(content);} }
  catch(e){researchError=e.message;}finally{researchBusy=false;if(page!=='recordForm')render();if(researchStatus?.gates.app)syncActionLogs();}
 }
+const researchGradeGroups=[
+ {key:'低学年',label:'1・2年生'},
+ {key:'中学年',label:'3・4年生'},
+ {key:'高学年',label:'5・6年生'}
+];
+let researchGradeGroup=null;
+function chooseResearchGrade(index){
+ if(!researchStatus?.gates.learn)return;
+ researchGradeGroup=researchGradeGroups[index]??null;
+ page='learn';
+ render();
+ scrollTo(0,0);
+}
 function researchLearn(){
  if(!researchStatus?.gates.learn){app.innerHTML=head('まなぶ')+'<section class="card">T2アンケートの回答確認後に利用できます。</section>';return;}
- const groups=[...new Set(researchLessons.map(l=>l['学年区分']))];
- app.innerHTML=head('まなぶ・クイズ','親子で野菜や食事を楽しく学ぼう')+`${researchLessons.length?'':'<section class="card">学習内容を準備しています。</section>'}${groups.map(group=>`<section class="card"><h2>${escapeHtml(group)}向け</h2>${researchLessons.filter(l=>l['学年区分']===group&&/^L_[A-Z0-9_]+$/.test(l.lesson_id)).sort((a,b)=>Number(a['ステージ'])-Number(b['ステージ'])).map(l=>`<button class="secondary researchLessonLink" onclick="openResearchLesson('${l.lesson_id}')">${escapeHtml(l['タイトル'])}</button>${researchQuizzes.some(q=>q.lesson_id===l.lesson_id)?`<button class="secondary" onclick="startResearchQuiz('${l.lesson_id}')">クイズにちょうせん</button>`:''}`).join('')}</section>`).join('')}`;
+ const title=head('まなぶ・クイズ','親子で野菜や食事を楽しく学ぼう');
+ if(!researchGradeGroup){
+  const buttons=researchGradeGroups.map(({label},i)=>`<button class="secondary researchLessonLink" onclick="chooseResearchGrade(${i})">${label}</button>`).join('');
+  app.innerHTML=title+`<section class="card"><h2>学年をえらんでね</h2>${buttons}</section>`;
+  return;
+ }
+ const lessons=researchLessons.filter(l=>l['学年区分']===researchGradeGroup.key&&/^L_[A-Z0-9_]+$/.test(l.lesson_id)).sort((a,b)=>Number(a['ステージ'])-Number(b['ステージ']));
+ const links=lessons.map(l=>`<button class="secondary researchLessonLink" onclick="openResearchLesson('${l.lesson_id}')">${escapeHtml(l['タイトル'])}</button>${researchQuizzes.some(q=>q.lesson_id===l.lesson_id&&q['学年区分']===researchGradeGroup.key)?`<button class="secondary" onclick="startResearchQuiz('${l.lesson_id}')">クイズにちょうせん</button>`:''}`).join('');
+ app.innerHTML=title+`<section class="card"><h2>${researchGradeGroup.label}の教材</h2><button class="secondary" onclick="chooseResearchGrade(-1)">学年をえらびなおす</button>${links||'<p>学習内容を準備しています。</p>'}</section>`;
 }
 function openResearchLesson(id){researchLessonId=id;page='studyLesson';render();scrollTo(0,0);}
 function researchLesson(){
@@ -144,7 +164,7 @@ if(typeof record==='function'){
  const originalStudyRecordView=record;
  record=function(){const added=[];for(const r of researchSpringRecipes){if(/^SS\d{2,4}$/.test(r.recipe_id)&&!Object.prototype.hasOwnProperty.call(recipeIds,r['料理名'])){recipeIds[r['料理名']]=r.recipe_id;added.push(r['料理名']);}}try{return originalStudyRecordView();}finally{added.forEach(name=>delete recipeIds[name]);}};
 }
-function researchQuizItems(){return researchQuizzes.filter(q=>q.lesson_id===researchQuizLesson&&/^Q_[A-Z0-9_]+$/.test(q.question_id));}
+function researchQuizItems(){return researchQuizzes.filter(q=>q.lesson_id===researchQuizLesson&&q['学年区分']===researchGradeGroup?.key&&/^Q_[A-Z0-9_]+$/.test(q.question_id));}
 function startResearchQuiz(id){
  if(!researchStatus?.gates.learn)return;researchQuizLesson=id;researchQuizIndex=0;researchQuizAnswers=[];researchQuizChoice='';researchQuizChecked=false;page='studyQuiz';render();scrollTo(0,0);
 }
