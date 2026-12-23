@@ -65,16 +65,16 @@ function chooseResearchGrade(index){
  scrollTo(0,0);
 }
 function researchLearn(){
- if(!researchStatus?.gates.learn){app.innerHTML=head('まなぶ')+'<section class="card">T2アンケートの回答確認後に利用できます。</section>';return;}
+ if(!researchStatus?.gates.learn){app.innerHTML=head('まなぶ')+'<section class="card">1か月後のアンケートの回答確認後に利用できます。</section>';return;}
  const title=head('まなぶ・クイズ','親子で野菜や食事を楽しく学ぼう');
  if(!researchGradeGroup){
   const buttons=researchGradeGroups.map(({label},i)=>`<button class="secondary researchLessonLink" onclick="chooseResearchGrade(${i})">${label}</button>`).join('');
-  app.innerHTML=title+`<section class="card"><h2>学年をえらんでね</h2>${buttons}</section>`;
+  app.innerHTML=title+`<section class="card"><h2>お子さまの学年を選択してください</h2>${buttons}</section>`;
   return;
  }
  const lessons=researchLessons.filter(l=>l['学年区分']===researchGradeGroup.key&&/^L_[A-Z0-9_]+$/.test(l.lesson_id)).sort((a,b)=>Number(a['ステージ'])-Number(b['ステージ']));
  const links=lessons.map(l=>`<button class="secondary researchLessonLink" onclick="openResearchLesson('${l.lesson_id}')">${escapeHtml(l['タイトル'])}</button>${researchQuizzes.some(q=>q.lesson_id===l.lesson_id&&q['学年区分']===researchGradeGroup.key)?`<button class="secondary" onclick="startResearchQuiz('${l.lesson_id}')">クイズにちょうせん</button>`:''}`).join('');
- app.innerHTML=title+`<section class="card"><h2>${researchGradeGroup.label}の教材</h2><button class="secondary" onclick="chooseResearchGrade(-1)">学年をえらびなおす</button>${links||'<p>学習内容を準備しています。</p>'}</section>`;
+ app.innerHTML=title+`<section class="card"><h2>${researchGradeGroup.label}の教材</h2><button class="secondary" onclick="chooseResearchGrade(-1)">学年を選び直す</button>${links||'<p>学習内容を準備しています。</p>'}</section>`;
 }
 function openResearchLesson(id){researchLessonId=id;page='studyLesson';render();scrollTo(0,0);}
 function researchLesson(){
@@ -218,31 +218,31 @@ function researchProgress(kind){
 function researchSaveProgress(kind,value){
  save(researchProgressKey(kind),[...new Set([...researchProgress(kind),value])]);
 }
-function researchEatenKinds(){
- return new Set(records.filter(r=>r.portion>0&&r.recipe_id).map(r=>r.recipe_id)).size;
+function researchEatenCount(){
+ return records.filter(r=>r.portion>0&&r.recipe_id).length;
 }
 function researchGradeLessons(){
  return researchLessons.filter(l=>l['学年区分']===researchGradeGroup?.key&&/^L_[A-Z0-9_]+$/.test(l.lesson_id)&&researchLessonThresholds[Number(l['ステージ'])-1]!==undefined).sort((a,b)=>Number(a['ステージ'])-Number(b['ステージ']));
 }
 function researchLessonOpen(l){
- return researchEatenKinds()>=researchLessonThresholds[Number(l['ステージ'])-1];
+ return researchEatenCount()>=researchLessonThresholds[Number(l['ステージ'])-1];
 }
 function researchCompletedLessons(){
  const completed=new Set(researchProgress('lessons'));
  return researchGradeLessons().filter(l=>researchLessonOpen(l)&&completed.has(l.lesson_id));
 }
 function researchLearnRules(){
- return '<section class="card"><h2>まなぶ・クイズの使い方</h2><p>1か月後のアンケート（T2）の回答が確認されると「まなぶ」が使えます。学年をえらんでね。</p><p>最初の教材はすぐに開けます。食べた料理を記録して、異なるレシピが3・6・9・12・15種類になると、次の教材が1つずつ開きます。同じ料理は1種類として数えます。</p><p>教材を読んだら「学習を完了する」を押してね。選んだ学年で2・4・6つの学習が終わると、学習済みの教材から出題するクイズが開きます。</p><p class="note">学習の進み具合は、この端末・ブラウザに保存されます。</p></section>';
+ return '<section class="card"><h2>まなぶ・クイズの使い方</h2><p>1か月後のアンケートへの回答が確認されると「まなぶ」を利用できます。お子さまの学年を選択してください。</p><p>最初の教材はすぐに利用できます。食べた記録が3・6・9・12・15回になるごとに、次の教材が1つずつ開きます。同じ料理を食べた記録も、そのつど1回として数えます。「食べなかった」の記録は回数に含みません。</p><p>教材を読み終えたら「学習を完了する」を押してください。選択した学年で学習完了の教材が2・4・6つになるごとに、学習済みの教材から出題するクイズを利用できます。</p><p class="note">学習の進み具合は、この端末・ブラウザに保存されます。</p></section>';
 }
 const researchGradePickerView=researchLearn;
 researchLearn=function(){
  if(!researchStatus?.gates.learn){researchGradePickerView();return;}
  if(!researchGradeGroup){researchGradePickerView();app.insertAdjacentHTML('beforeend',researchLearnRules());return;}
- const count=researchEatenKinds(),done=researchCompletedLessons(),doneIds=new Set(done.map(l=>l.lesson_id));
+ const count=researchEatenCount(),done=researchCompletedLessons(),doneIds=new Set(done.map(l=>l.lesson_id));
  const quizDone=researchProgress('quizzes');
  const links=researchGradeLessons().map(l=>{
   const title=escapeHtml(l['タイトル']),need=researchLessonThresholds[Number(l['ステージ'])-1];
-  if(count<need)return '<p>'+title+'（あと'+(need-count)+'種類）</p>';
+  if(count<need)return '<p>'+title+'（あと'+(need-count)+'回）</p>';
   return '<button class="secondary researchLessonLink" onclick="openResearchLesson(\''+l.lesson_id+'\')">'+title+(doneIds.has(l.lesson_id)?' ✓':'')+'</button>';
  }).join('');
  const quizLinks=researchQuizMilestones.map(n=>{
@@ -250,7 +250,7 @@ researchLearn=function(){
   if(done.length<n)return '<p>クイズまで、あと'+(n-done.length)+'教材</p>';
   return '<button class="secondary researchLessonLink" onclick="startResearchQuiz('+n+')">'+n+'教材のクイズにちょうせん</button>';
  }).join('');
- app.innerHTML=head('まなぶ・クイズ')+'<section class="card"><h2>'+researchGradeGroup.label+'の教材</h2><button class="secondary" onclick="chooseResearchGrade(-1)">学年をえらびなおす</button><p>食べたレシピ '+count+'種類 ／ 学習完了 '+done.length+'教材</p>'+(links||'<p>学習内容を準備しています。</p>')+'</section><section class="card"><h2>クイズ</h2>'+quizLinks+'</section>';
+ app.innerHTML=head('まなぶ・クイズ')+'<section class="card"><h2>'+researchGradeGroup.label+'の教材</h2><button class="secondary" onclick="chooseResearchGrade(-1)">学年を選び直す</button><p>食べた記録 '+count+'回 ／ 学習完了 '+done.length+'教材</p>'+(links||'<p>学習内容を準備しています。</p>')+'</section><section class="card"><h2>クイズ</h2>'+quizLinks+'</section>';
 };
 const researchOpenGradeLesson=openResearchLesson;
 openResearchLesson=function(id){
